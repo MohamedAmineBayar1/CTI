@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import toast from "react-hot-toast";
 
-const API_BASE = "http://localhost:3001";
+const API_BASE = ""; // Vite proxy routes /api/* to localhost:3001
 const ENDPOINTS = ["summary", "threats", "models", "kpis", "timeline"];
 
 function createApiClient() {
@@ -61,7 +61,8 @@ export default function useSOCData() {
       for (const endpoint of ENDPOINTS) {
         if (cancelled) return;
         try {
-          const envelope = await fetchJsonWithRetry(api, `/api/${endpoint}`);
+          // Add t=TIMESTAMP to bypass any browser or proxy cache
+          const envelope = await fetchJsonWithRetry(api, `/api/${endpoint}?t=${Date.now()}`);
           if (envelope && envelope.data !== undefined && envelope.data !== null) {
             results[endpoint] = envelope.data;
           } else {

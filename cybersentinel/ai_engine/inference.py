@@ -93,15 +93,12 @@ def _recommended_action_for_rule_group(rule_group):
 class EnsemblePredictor:
     # Loads models/preprocessor and performs ensemble predictions for incoming alerts.
     def __init__(self, seed=42):
-        # Initializes model loading from artifacts files.
-        import tensorflow as tf
-
+        # Initializes model loading from artifacts files (RF, XGB, SVM only — ANN bypassed for Flask threading safety).
         paths = _artifacts_paths()
         self.rf_model = joblib.load(paths["rf_model"])
         self.xgb_model = joblib.load(paths["xgb_model"])
         self.svm_model = joblib.load(paths["svm_model"])
         self.preprocessor = joblib.load(paths["preprocessor"])
-        self.ann_model = tf.keras.models.load_model(paths["ann_model"])
 
         with open(paths["metrics"], "r", encoding="utf-8") as f:
             self.metrics = json.load(f)

@@ -126,7 +126,11 @@ export default function ForensicTimeline({ socData }) {
   }, [timeline, selected]);
 
   const events = useMemo(() => timeline, [timeline]);
-  const selectedIdx = useMemo(() => (selected ? events.findIndex((e) => e.timestamp === selected.timestamp && e.src_ip === selected.src_ip) : -1), [events, selected]);
+  const selectedIdx = useMemo(() => {
+    if (!selected || !events.length) return -1;
+    // Defensive check: ensure properties exist before comparison
+    return events.findIndex((e) => e && e.timestamp === selected.timestamp && e.src_ip === selected.src_ip);
+  }, [events, selected]);
 
   const sameIpContext = useMemo(() => {
     // Computes previous/next 3 events for the selected source IP.
@@ -175,7 +179,7 @@ export default function ForensicTimeline({ socData }) {
                 {selected ? `${String(selected.timestamp || "").replace("T", " ").slice(0, 16)}Z` : "Select an event"}
               </div>
             </div>
-            {selected ? (
+            {selected && selected.priority ? (
               <div className="mono" style={{ fontWeight: 900, color, padding: "10px 12px", borderRadius: 12, border: `1px solid ${color}66`, background: "rgba(10,14,26,0.35)" }}>
                 {selected.priority}
               </div>

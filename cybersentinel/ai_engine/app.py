@@ -30,14 +30,15 @@ def _artifacts_paths():
 
 def _ensure_model_artifacts():
     # Checks whether model artifacts exist and returns a boolean.
+    # ANN (ann_model.h5) is excluded — bypassed due to Flask/TF threading deadlock.
+    base = os.path.dirname(os.path.abspath(__file__))
     paths = _artifacts_paths()
     needed = [
         os.path.exists(paths["metrics"]),
-        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "artifacts", "rf_model.pkl")),
-        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "artifacts", "xgb_model.pkl")),
-        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "artifacts", "svm_model.pkl")),
-        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "artifacts", "ann_model.h5")),
-        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "artifacts", "preprocessor.joblib")),
+        os.path.exists(os.path.join(base, "artifacts", "rf_model.pkl")),
+        os.path.exists(os.path.join(base, "artifacts", "xgb_model.pkl")),
+        os.path.exists(os.path.join(base, "artifacts", "svm_model.pkl")),
+        os.path.exists(os.path.join(base, "artifacts", "preprocessor.joblib")),
     ]
     return all(needed)
 
@@ -53,12 +54,31 @@ def _compute_priority_from_threat_score(score):
     return "LOW"
 
 
+def _write_debug_log(msg):
+    # Appends a message to debug_errors.log in the same directory as this script.
+    try:
+        log_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debug_errors.log")
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(f"[{datetime.utcnow().isoformat()}] {msg}\n")
+    except Exception:
+        pass
+
+
 def _brief_description(row):
     # Generates a short human-readable event description for timeline/table.
-    group = row.get("rule_group")
-    verdict = row.get("label")
-    verdict_map = {0: "benign", 1: "suspicious", 2: "malicious"}
-    return f"{group.replace('_', ' ').title()} detected ({verdict_map.get(verdict, 'unknown')})"
+    # Fail-safe handling for missing/none fields.
+    if row is None or not hasattr(row, 'get'):
+        return "Security event detected (unspecified)"
+    try:
+        group = row.get("rule_group", "unknown_alert")
+        if not isinstance(group, str):
+            group = str(group)
+        verdict = row.get("label", 0)
+        verdict_map = {0: "benign", 1: "suspicious", 2: "malicious"}
+        return f"{group.replace('_', ' ').title()} detected ({verdict_map.get(verdict, 'unknown')})"
+    except Exception as e:
+        _write_debug_log(f"Error in _brief_description: {e}")
+        return "Security event detected (unspecified)"
 
 
 def create_app():
@@ -109,10 +129,43 @@ def create_app():
         predictor = None
         print(f"Auto-training failed: {e}")
 
+    # Use a list to store live-ingested alerts from Wazuh/Predict API
+    live_alerts = []
+    live_alerts_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live_alerts.csv")
+    if os.path.exists(live_alerts_path):
+        try:
+            live_df = pd.read_csv(live_alerts_path)
+            live_df["timestamp"] = pd.to_datetime(live_df["timestamp"], errors="coerce", utc=True)
+            live_alerts = live_df.to_dict(orient="records")
+        except Exception:
+            live_alerts = []
+
+    def _get_merged_df():
+        try:
+            if not live_alerts:
+                return df
+            
+            # Create live dataframe and convert its timestamps ONLY
+            live_df = pd.DataFrame(live_alerts)
+            if "timestamp" in live_df.columns:
+                live_df["timestamp"] = pd.to_datetime(live_df["timestamp"], errors="coerce", utc=True)
+            
+            # Combine safely
+            combined = pd.concat([df, live_df], ignore_index=True)
+            
+            # Return combined, but fallback to base df if it somehow becomes empty (which shouldn't happen)
+            if combined.empty:
+                return df
+            return combined
+        except Exception as e:
+            _write_debug_log(f"Error in _get_merged_df: {e}. Falling back to base dataset.")
+            return df
+
     @app.get("/api/summary")
     def api_summary():
         # Returns overall KPIs, model performance, and alert counts.
-        alert_counts_by_category = df["rule_group"].value_counts().to_dict()
+        m_df = _get_merged_df()
+        alert_counts_by_category = m_df["rule_group"].value_counts().to_dict()
         summary = {
             "kpis": kpis_payload,
             "model_performance": metrics_payload["models"] if metrics_payload and "models" in metrics_payload else None,
@@ -123,7 +176,8 @@ def create_app():
     @app.get("/api/threats")
     def api_threats():
         # Returns top 100 threats sorted by threat_score.
-        threats = df.sort_values("threat_score", ascending=False).head(100).copy()
+        m_df = _get_merged_df()
+        threats = m_df.sort_values("threat_score", ascending=False).head(100).copy()
         # Ensure JSON serializable types.
         threats["threat_score"] = threats["threat_score"].astype(int)
         threats["label"] = threats["label"].astype(int)
@@ -135,6 +189,7 @@ def create_app():
         threats["is_after_hours"] = threats["is_after_hours"].astype(int)
         threats["prev_alerts_24h"] = threats["prev_alerts_24h"].astype(int)
         threats["timestamp"] = threats["timestamp"].dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        threats = threats.astype(object).where(pd.notnull(threats), None)
         return jsonify(threats.to_dict(orient="records"))
 
     @app.get("/api/models")
@@ -164,13 +219,39 @@ def create_app():
     @app.get("/api/timeline")
     def api_timeline():
         # Returns the latest 50 timeline events sorted by timestamp.
-        last_50 = df.sort_values("timestamp", ascending=True).tail(50).copy()
-        last_50["timestamp"] = last_50["timestamp"].dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-        last_50["label"] = last_50["label"].astype(int)
-        last_50["threat_score"] = last_50["threat_score"].astype(int)
-        last_50["priority"] = last_50["threat_score"].apply(_compute_priority_from_threat_score)
-        events = last_50.apply(lambda r: {**r.to_dict(), "description": r["description"]}, axis=1)
-        return jsonify(list(events))
+        try:
+            m_df = _get_merged_df()
+            if m_df.empty:
+                _write_debug_log("api_timeline: m_df is empty.")
+                return jsonify([])
+                
+            # Sort by timestamp (descending for newest first)
+            # Use na_position='last' to ensure NaT doesn't crash us.
+            last_50 = m_df.sort_values("timestamp", ascending=False, na_position='last').head(50).copy()
+            
+            # Format outputs for JSON serialization
+            last_50["timestamp"] = last_50["timestamp"].apply(lambda x: x.strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(x, 'strftime') and not pd.isna(x) else "")
+            last_50["label"] = last_50["label"].fillna(0).astype(int)
+            last_50["threat_score"] = last_50["threat_score"].fillna(0).astype(int)
+            last_50["priority"] = last_50["threat_score"].apply(_compute_priority_from_threat_score)
+            
+            # Ensure description is present for timeline view
+            def _get_description(row):
+                desc = row.get("description")
+                if pd.notna(desc) and desc != "":
+                    return desc
+                return _brief_description(row)
+
+            last_50["description"] = last_50.apply(_get_description, axis=1)
+
+            last_50 = last_50.astype(object).where(pd.notnull(last_50), None)
+
+            return jsonify(last_50.to_dict(orient="records"))
+        except Exception as e:
+            import traceback
+            err_msg = f"Error in api_timeline: {e}\n{traceback.format_exc()}"
+            _write_debug_log(err_msg)
+            return jsonify([])
 
     @app.get("/api/kpis")
     def api_kpis():
@@ -300,6 +381,19 @@ def create_app():
         payload = request.get_json(force=True, silent=True) or {}
         try:
             result = predictor.predict_one(payload)
+            
+            # Enrich and save to live_alerts
+            new_alert = {
+                **payload,
+                "threat_score": result["threat_score"],
+                "label": result["predicted_label"],
+                "timestamp": datetime.utcnow().isoformat() + "Z",
+                "priority": result["priority"],
+            }
+            live_alerts.append(new_alert)
+            # Save to CSV to persist
+            pd.DataFrame(live_alerts).to_csv(live_alerts_path, index=False)
+            
             return jsonify(result)
         except Exception as e:
             import traceback

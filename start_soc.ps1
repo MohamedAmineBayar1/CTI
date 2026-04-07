@@ -14,21 +14,24 @@ Write-Host "Starting CyberSentinel (AI engine, Flask API, Node backend, React fr
 
 # Start AI Engine (Port 5001)
 Start-Job -Name "AI_Engine" -ScriptBlock {
-    cd "c:\Users\saadb\Desktop\SOC-CTI\cybersentinel\ai_engine"
+    param($root)
+    Set-Location -Path "$root\cybersentinel\ai_engine"
     python app.py
-}
+} -ArgumentList $PSScriptRoot
 
 # Start Backend (Port 3001)
 Start-Job -Name "Backend" -ScriptBlock {
-    cd "c:\Users\saadb\Desktop\SOC-CTI\cybersentinel\backend"
+    param($root)
+    Set-Location -Path "$root\cybersentinel\backend"
     node server.js
-}
+} -ArgumentList $PSScriptRoot
 
 # Start Frontend (Port 5173)
 Start-Job -Name "Frontend" -ScriptBlock {
-    cd "c:\Users\saadb\Desktop\SOC-CTI\cybersentinel\frontend"
+    param($root)
+    Set-Location -Path "$root\cybersentinel\frontend"
     npm run dev
-}
+} -ArgumentList $PSScriptRoot
 
 Write-Host "All services are starting in the background." -ForegroundColor Green
 Write-Host "AI Engine (Flask): http://localhost:5001"
