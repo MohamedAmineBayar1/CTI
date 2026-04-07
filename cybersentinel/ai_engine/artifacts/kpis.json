@@ -1,0 +1,27 @@
+{
+  "mttr_minutes": 88.72,
+  "false_positive_rate": 0.8955,
+  "detection_rate": 0.9326,
+  "alerts_per_hour_avg": 137.5,
+  "alerts_by_rule_group": {
+    "brute_force": 767,
+    "data_exfiltration": 703,
+    "privilege_escalation": 643,
+    "lateral_movement": 604,
+    "reconnaissance": 583
+  },
+  "top_countries": {
+    "SA": 120,
+    "AE": 117,
+    "SG": 112,
+    "RU": 108,
+    "CN": 108
+  },
+  "top_rule_groups": {
+    "brute_force": 767,
+    "data_exfiltration": 703,
+    "privilege_escalation": 643,
+    "lateral_movement": 604,
+    "reconnaissance": 583
+  }
+}
